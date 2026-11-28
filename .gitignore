@@ -1,3 +1,10 @@
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+
+# raw experiment data
+results/
+# python
+__pycache__/
+*.egg-info/
+.pytest_cache/

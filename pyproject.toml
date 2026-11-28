@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "signorini"
+version = "0.1.0"
+description = "Comparison of contact models (NCP, CCP, LCP) and solvers (PGS, ADMM) for rigid-body simulation."
+requires-python = ">=3.12"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/signorini"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
