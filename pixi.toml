@@ -7,8 +7,12 @@ version = "0.1.0"
 
 [tasks]
 test = "pytest"
-sliding = "python experiments/sliding_cube.py"
-figures = "python experiments/make_figures.py"
+e1 = "python -m experiments.e1_sliding"
+e2 = "python -m experiments.e2_diagonal"
+e3 = "python -m experiments.e3_internal_forces"
+e4 = "python -m experiments.e4_conditioning"
+experiments = { depends-on = ["e1", "e2", "e3", "e4"] }
+figures = "python -m experiments.make_figures"
 
 [dependencies]
 python = "3.12.*"
@@ -19,6 +23,10 @@ scipy = ">=1.18.1,<2"
 matplotlib = ">=3.11.2,<4"
 pytest = ">=9.2.0,<10"
 cvxpy = ">=1.9.3,<2"
+jupyterlab = ">=4.6.6,<5"
+meshcat-python = ">=0.3.2,<0.4"
+typst = ">=0.15.1,<0.16"
+example-robot-data = ">=7.0.0,<8"
 
 [pypi-dependencies]
 signorini = { path = ".", editable = true }

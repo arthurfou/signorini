@@ -9,7 +9,7 @@ description = "Comparison of contact models (NCP, CCP, LCP) and solvers (PGS, AD
 requires-python = ">=3.12"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/signorini"]
+packages = ["src/signorini", "src/contactsim", "experiments"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

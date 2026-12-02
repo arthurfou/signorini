@@ -27,6 +27,31 @@ def project_cone(x: np.ndarray, mu: float) -> np.ndarray:
     return out
 
 
+def project_cone_jacobian(x: np.ndarray, mu: float) -> np.ndarray:
+    """Jacobian of :func:`project_cone` at ``x``, a symmetric 3x3 matrix.
+
+    Inside the cone it is the identity, inside the polar cone zero. On the
+    remaining region the projection is ``s (mu u, 1)`` with ``u = x_T / ||x_T||``
+    and ``s = (mu ||x_T|| + x_N) / (1 + mu^2)``, which is differentiated
+    directly. At the kinks between regions, one of the one-sided Jacobians is
+    returned (any element of the generalized Jacobian is fine for Newton).
+    """
+    xt, xn = x[:2], x[2]
+    t = np.linalg.norm(xt)
+    if t <= mu * xn:
+        return np.eye(3)
+    if mu * t <= -xn:
+        return np.zeros((3, 3))
+    u = xt / t  # t > 0 here
+    s = (mu * t + xn) / (1.0 + mu**2)
+    k = 1.0 / (1.0 + mu**2)
+    jac = np.empty((3, 3))
+    jac[:2, :2] = mu**2 * k * np.outer(u, u) + mu * s / t * (np.eye(2) - np.outer(u, u))
+    jac[:2, 2] = jac[2, :2] = mu * k * u
+    jac[2, 2] = k
+    return jac
+
+
 def project_dual_cone(x: np.ndarray, mu: float) -> np.ndarray:
     """Euclidean projection onto the dual cone ``K_mu^* = {x_N >= mu ||x_T||}``."""
     if mu == 0.0:  # half-space x_N >= 0
@@ -34,6 +59,54 @@ def project_dual_cone(x: np.ndarray, mu: float) -> np.ndarray:
         out[2] = max(out[2], 0.0)
         return out
     return project_cone(x, 1.0 / mu)
+
+
+def project_disk(x_t: np.ndarray, radius: float) -> np.ndarray:
+    """Projection of a tangent vector onto the disk ``||x_t|| <= radius`` (NCP)."""
+    norm = np.linalg.norm(x_t)
+    if norm <= radius:
+        return x_t.copy()
+    return x_t * (radius / norm)
+
+
+def project_box(x_t: np.ndarray, radius: float) -> np.ndarray:
+    """Projection of a tangent vector onto the box ``||x_t||_inf <= radius`` (LCP)."""
+    return np.clip(x_t, -radius, radius)
+
+
+def polygon_vertices(n_facets: int) -> np.ndarray:
+    """Vertices of the friction polygon of inradius 1 (the pyramid at ``mu lam_N = 1``).
+
+    Vertex ``k`` lies between the facets of normals ``d_k`` and ``d_{k+1}``
+    (:func:`pyramid_directions`); with 4 facets they are ``(+-1, +-1)``.
+    """
+    half = np.pi / n_facets
+    phi = 2.0 * np.pi * np.arange(n_facets) / n_facets + half
+    return np.stack([np.cos(phi), np.sin(phi)], axis=1) / np.cos(half)
+
+
+def project_polygon(x_t: np.ndarray, radius: float, n_facets: int) -> np.ndarray:
+    """Projection of a tangent vector onto the regular polygon ``{d_k . x <= radius}``.
+
+    It is the tangential friction set of the ``n_facets`` pyramid; with 4
+    facets it is the box of :func:`project_box`. Exact: the closest point of
+    every edge is computed and the nearest kept.
+    """
+    if radius <= 0.0:
+        return np.zeros(2)
+    d = pyramid_directions(n_facets)
+    if np.all(d @ x_t <= radius):
+        return x_t.copy()
+    vertices = radius * polygon_vertices(n_facets)
+    best, best_dist = None, np.inf
+    for k in range(n_facets):
+        a, b = vertices[k - 1], vertices[k]  # edge of facet k
+        s = np.clip((x_t - a) @ (b - a) / ((b - a) @ (b - a)), 0.0, 1.0)
+        p = a + s * (b - a)
+        dist = np.linalg.norm(x_t - p)
+        if dist < best_dist:
+            best, best_dist = p, dist
+    return best
 
 
 def desaxce_correction(c: np.ndarray, mu: float) -> np.ndarray:

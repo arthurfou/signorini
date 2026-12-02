@@ -4,7 +4,7 @@ Partial reimplementation and extension of **"Contact Models in Robotics: a Compa
 (Q. Le Lidec, W. Jallet, L. Montaut, I. Laptev, C. Schmid, J. Carpentier — [arXiv:2304.06372](https://arxiv.org/abs/2304.06372)),
 carried out as the article study of the MVA master's robotics class.
 
-The project compares several **contact models** (NCP, CCP, LCP) and several **solvers** (PGS, ADMM) on simple scenes, in order to measure what each approximation costs physically (violation of contact laws, energy) and numerically (convergence, robustness).
+The project compares several **contact models** (NCP – Nonlinear Complementarity Problem, CCP – Cone Complementarity Problem, LCP – Linear Complementarity Problem) and several **solvers** (PGS, ADMM) on simple scenes, in order to measure what each approximation costs physically (violation of contact laws, energy) and numerically (convergence, robustness).
 
 | Deadline | Date |
 |---|---|
@@ -51,14 +51,14 @@ pixi install
 pixi run python -c "import pinocchio, coal; print(pinocchio.__version__, coal.__version__)"
 ```
 
-Main dependencies: `python=3.12`, `pinocchio`, `coal`, `numpy`, `scipy`, `matplotlib`, `pytest`, `cvxpy`.
+Main dependencies: `python=3.12`, `pinocchio`, `coal`, `numpy`, `scipy`, `matplotlib`, `pytest`, `cvxpy`, `example-robot-data` (Solo-12 model).
 
 Available tasks (to be completed as the project progresses):
 
 ```bash
-pixi run test        # run the test suite
-pixi run sliding     # experiment E1 (sliding cube)
-pixi run figures     # regenerate all figures from results/
+pixi run test          # run the test suite
+pixi run experiments   # run E1-E4, save the data to results/ (or pixi run e1, e2, e3, e4)
+pixi run figures       # draw poster/figures/*.svg from results/
 ```
 
 ---
@@ -96,9 +96,9 @@ Three regimes per contact:
 
 | Model | Formulation | What is lost | Used by |
 |---|---|---|---|
-| **NCP** | $K_\mu \ni \lambda \perp c + \Gamma(c) \in K_\mu^*$, $\Gamma(c) = (0, 0, \mu\|c_T\|)$ | nothing (non-convex, non-smooth) | reference |
-| **CCP** | $K_\mu \ni \lambda \perp c \in K_\mu^*$ ⇔ KKT of $\min_{\lambda\in K_\mu} \tfrac12\lambda^\top G\lambda + g^\top\lambda$ | Signorini when sliding: $c_N = \mu\|c_T\| > 0$, levitation $\approx \Delta t\,\mu\|c_T\|$ | MuJoCo, Drake |
-| **LCP** | cone replaced by a pyramid $\|\lambda_T\|_\infty \le \mu\lambda_N$ | isotropy: the force gets stuck in the corners | ODE, Bullet |
+| **NCP** – Nonlinear Complementarity Problem | $K_\mu \ni \lambda \perp c + \Gamma(c) \in K_\mu^*$, $\Gamma(c) = (0, 0, \mu\|c_T\|)$ | nothing (non-convex, non-smooth) | reference |
+| **CCP** – Cone Complementarity Problem | $K_\mu \ni \lambda \perp c \in K_\mu^*$ ⇔ KKT of $\min_{\lambda\in K_\mu} \tfrac12\lambda^\top G\lambda + g^\top\lambda$ | Signorini when sliding: $c_N = \mu\|c_T\| > 0$, levitation $\approx \Delta t\,\mu\|c_T\|$ | MuJoCo, Drake |
+| **LCP** – Linear Complementarity Problem | cone replaced by a pyramid $\|\lambda_T\|_\infty \le \mu\lambda_N$ | isotropy: the force gets stuck in the corners | ODE, Bullet |
 | RaiSim | force restricted to the plane $c_N = 0$, per-contact heuristics | MDP | RaiSim |
 
 Dual cone: $K_\mu^* = \{c : c_N \ge \mu\|c_T\|\}$. The term $\Gamma$ (De Saxcé correction) turns the dual condition into $c_N \ge 0$, i.e. Signorini.
@@ -107,15 +107,20 @@ Dual cone: $K_\mu^* = \{c : c_N \ge \mu\|c_T\|\}$. The term $\Gamma$ (De Saxcé 
 
 ### Selected solvers
 
-| Solver | Model | Paper algorithm | Status |
-|---|---|---|---|
-| PGS | NCP | Alg. 6 | required |
-| PGS | CCP | Alg. 2 | required |
-| ADMM (dual) | CCP | Alg. 3 | required |
-| PGS | LCP | Alg. 1 | recommended |
-| RaiSim bisection | RaiSim | Alg. 5 | optional |
+Every algorithm of the paper is implemented:
 
-Not selected: Lemke, Dantzig, Newton on the primal (Alg. 4), staggered projections (Alg. 7), interior-point methods.
+| Call | Model | Paper algorithm |
+|---|---|---|
+| `lcp.pgs` | LCP – Linear Complementarity Problem | Alg. 1 |
+| `lcp.staggered` | LCP – Linear Complementarity Problem | Alg. 7, box friction sets |
+| `ccp.pgs` | CCP – Cone Complementarity Problem | Alg. 2 |
+| `ccp.admm` | CCP – Cone Complementarity Problem | Alg. 3 (dual) |
+| `ccp.newton` | CCP – Cone Complementarity Problem | Alg. 4 (primal, needs `R > 0`) |
+| `ncp.pgs` | NCP – Nonlinear Complementarity Problem | Alg. 6 |
+| `ncp.staggered` | NCP – Nonlinear Complementarity Problem | Alg. 7 |
+| `raisim.bisection` | RaiSim | Alg. 5 |
+
+Not implemented: Lemke and Dantzig (pivoting LCP methods, cited but not detailed in the paper), interior-point methods.
 
 **PGS** loops over contacts: local update using the diagonal block $G_{ii}$, then projection. Only the projection differs between the NCP, CCP and LCP variants.
 
@@ -138,6 +143,8 @@ For each contact $i$:
 - complementarity $\epsilon_c^{(i)}$: $|\lambda_i^\top (c_i + \Gamma(c_i))|$.
 
 Stop when $\epsilon_{abs} = \max_i \max(\epsilon_p^{(i)}, \epsilon_d^{(i)}, \epsilon_c^{(i)}) \le 10^{-6}$, or after `max_iter` = 10,000 iterations.
+
+Each model module exposes its criterion as `residual(problem, lam)`. RaiSim violates the MDP, so the NCP criterion does not vanish at its solutions: `raisim.bisection` stops on the fixed-point criterion $\|\lambda_k - \lambda_{k-1}\|_\infty \le \epsilon$, and `raisim.residual` (the NCP criterion) measures its distance to the true contact laws.
 As in the paper, impulses are rescaled by $\Delta t$ so that the threshold does not depend on the time step.
 
 ---
@@ -162,52 +169,99 @@ signorini/
 ├── pixi.toml / pixi.lock
 ├── README.md
 ├── src/signorini/
-│   ├── __init__.py
-│   ├── problem.py        # dataclass ContactProblem(G, g, mu, nc)
-│   ├── projections.py    # project_cone, project_pyramid, desaxce_correction, ...
-│   ├── solvers/
-│   │   ├── __init__.py   # solver registry: SOLVERS = {"pgs_ncp": ..., ...}
-│   │   ├── pgs.py        # generic PGS, projection passed as a parameter
-│   │   └── admm.py       # ADMM for the CCP
-│   ├── metrics.py        # residuals, Signorini / MDP violation, energy
-│   ├── scene.py          # scenes: cube on a plane, stacked cubes; M, J, contacts
-│   └── simulate.py       # step() and rollout()
+│   ├── __init__.py       # exposes ContactProblem, SOLVERS and the model modules
+│   ├── problem.py        # ContactProblem (G, g, mu, nc, R; from_dynamics), SolverInfo
+│   ├── projections.py    # cone, dual cone, pyramid, disk, box, De Saxcé, cone Jacobian
+│   ├── lcp.py            # Linear Complementarity Problem: residual, pgs (Alg. 1), staggered
+│   ├── ccp.py            # Cone Complementarity Problem: residual, pgs (Alg. 2), admm (Alg. 3), newton (Alg. 4)
+│   ├── ncp.py            # Nonlinear Complementarity Problem: residual, pgs (Alg. 6), staggered (Alg. 7)
+│   ├── raisim.py         # residual (NCP), bisection (Alg. 5)
+│   ├── _pgs.py           # shared per-contact Gauss-Seidel loop (+ relaxation)
+│   ├── _admm.py          # shared ADMM for QPs over simple sets (rho adaptation)
+│   ├── _staggered.py     # shared staggered projections (ADMM sub-solvers)
+│   ├── solvers.py        # registry: SOLVERS = {"ccp.admm": ccp.admm, ...}
+│   └── metrics.py        # eps_abs machinery; physical diagnostics (to come)
+├── src/contactsim/       # simulation, built on Pinocchio (never imported by signorini)
+│   ├── terrain.py        # FlatTerrain, BumpyTerrain: analytic height fields
+│   ├── scene.py          # Scene (model, contact spheres, terrain, mu); make_solo()
+│   ├── simulate.py       # detect_contacts, step(), rollout(), Trajectory
+│   ├── controllers.py    # TrotController (stand-in for the MPC of the paper)
+│   ├── pointmass.py      # point mass on the ground, one contact (E1, E2)
+│   ├── cube.py           # cube on its 4 bottom corners, hand-written J (E3)
+│   ├── contact_dyn.py    # cubes on a plane with Coal, from the MVA TP
+│   └── visualization.py  # sub_sample, from the MVA TP
 ├── tests/
 │   ├── test_projections.py
-│   ├── test_single_contact.py
-│   ├── test_ccp_vs_cvxpy.py
-│   └── test_cube_at_rest.py
-├── experiments/          # one script per experiment (E1, E2, ...)
+│   ├── test_problem.py
+│   ├── test_single_contact.py   # analytical cases, every model
+│   ├── test_ccp.py              # vs cvxpy; Newton vs dual solvers with compliance
+│   ├── test_multi_contact.py    # every solver on random problems
+│   ├── test_contactsim.py       # terrain, contact Jacobian, Solo standing and trotting
+│   ├── test_pointmass_cube.py   # point mass and cube scenes
+│   └── test_experiments.py      # short runs of E1-E4 and their figures
+│   └── test_cube_at_rest.py     # (to come)
+├── experiments/          # package: common.py, e1_sliding.py ... e4_conditioning.py, make_figures.py
+├── notebooks/            # one per experiment (e1_sliding ... e4_conditioning), lcp, solo_trot
 ├── results/              # raw .npz data (git-ignored)
-├── figures/              # final figures (poster, report)
-├── poster/
+├── figures/              # final figures (report)
+├── poster/               # poster sources; poster/figures/*.svg generated by make_figures
 └── report/
 ```
 
 ### Solver interface
 
-All solvers share the same signature:
+One module per contact model, one function per solver:
+
+```python
+from signorini import ContactProblem, ccp, ncp
+
+problem = ContactProblem.from_dynamics(M, J, v_f, mu, R=0.0)   # or ContactProblem(G, g, mu, nc)
+lam, info = ccp.admm(problem)
+lam, info = ncp.pgs(problem, lam0=lam_prev, over_relax=1.3)
+err = ncp.residual(problem, lam)          # NCP criterion of any solution
+```
+
+All solvers share the same signature; options specific to a solver are keyword-only:
 
 ```python
 def solve(problem: ContactProblem,
           lam0: np.ndarray | None = None,   # warm start
           eps: float = 1e-6,
           max_iter: int = 10_000,
-          **options) -> tuple[np.ndarray, SolverInfo]:
+          *, **solver_options) -> tuple[np.ndarray, SolverInfo]:
     ...
 ```
 
-`SolverInfo` contains at least: `n_iter`, `converged`, `residuals` (history of $\epsilon_{abs}$), `time`.
+`SolverInfo` contains `n_iter`, `converged`, `residuals` (history of the stopping value), `time`, and `extra` (e.g. final `rho` of ADMM, joint velocity `v` of Newton).
+
+Implementation tricks of Sec. III-E are options: `over_relax` (PGS, ADMM), `rho` / `adaptive_rho` (ADMM, spectral rule), warm start through `lam0` (and `rho=info.extra["rho"]` for ADMM). `SOLVERS` maps `"<model>.<solver>"` to each function; register variants with `functools.partial`.
+
+**Compliance.** `R` (diagonal, `0` = hard contacts) is part of the problem: every solver and residual uses $G + R$. `ccp.newton` works on joint velocities, so it needs a problem built with `from_dynamics` and `R > 0`. To measure the bias of a compliance, evaluate a residual on `dataclasses.replace(problem, R=0.0)`.
+
+**Documented deviations from the paper** (see docstrings): LCP stopping criterion, initial ADMM `rho` ($\sqrt{\lambda_{min}\lambda_{max}}$), exact eigenvalues instead of power iteration, Armijo constants of Newton, RaiSim relaxation schedule and bisection bracket, RaiSim fixed-point stopping.
 
 ### Simulation interface
 
+Two packages: `signorini` is a library of contact solvers (NumPy + SciPy only); `contactsim` simulates robots with
+Pinocchio and takes any `signorini` solver as a plain function. The only interface between them is
+`ContactProblem.from_dynamics(M, J, v_f, mu, bias=...)` in, `(lam, info)` out.
+
 ```python
-state = step(scene, state, solver, dt)               # one step
-traj = rollout(scene, state0, solver, dt, n_steps)   # full trajectory
+from contactsim.scene import make_solo
+from contactsim.terrain import BumpyTerrain
+from contactsim.controllers import TrotController
+from contactsim.simulate import rollout
+from signorini import ncp
+
+scene = make_solo(BumpyTerrain(), mu=0.3)
+traj = rollout(scene, TrotController(scene, v_target=0.3), ncp.pgs, dt=1e-3, duration=5.0)
+traj.base_velocity, traj.ncp_residual, traj.solve_time, traj.n_iter   # one entry per step
 ```
 
-`traj` stores positions, velocities, impulses, iteration counts and metrics at each step.
-Warm starting uses the previous step's impulse when the set of active contacts has not changed.
+`q, v, res = step(scene, q, v, tau, solver, dt, lam_prev)` advances one step. Contacts are spheres on frames of the
+model (Solo: the feet) against an analytic terrain; a sphere within 5 mm of the ground is an active contact and its
+normal velocity is shifted by `distance / dt` (position stabilization). Persisting contacts are warm started with
+their previous impulse. The NCP criterion of every solution is logged whatever the solver (paper, Fig. 18-19).
 
 ---
 
@@ -218,14 +272,16 @@ Warm starting uses the previous step's impulse when the set of active contacts h
 - [x] Pixi environment + GitHub repository
 - [x] `problem.py`: `ContactProblem`
 - [x] `projections.py` + `tests/test_projections.py`
-- [ ] `solvers/pgs.py` (NCP) + `tests/test_single_contact.py`
-- [ ] `scene.py`: cube on a plane (contacts = corners at height ≤ 0, detected by hand)
-- [ ] `simulate.py` + `tests/test_cube_at_rest.py`
-- [ ] PGS CCP and PGS LCP (change of projection)
-- [ ] `solvers/admm.py` + `tests/test_ccp_vs_cvxpy.py`
-- [ ] `metrics.py`
-- [ ] Experiments E1, E2 (and E3 or E4 if time allows)
-- [ ] Poster figures
+- [x] `solvers/pgs.py` (NCP, LCP) + `tests/test_single_contact.py`
+- [x] Every solver of the paper, one module per model (`lcp`, `ccp`, `ncp`, `raisim`) + tests
+- [x] Split: `signorini` (solvers) / `contactsim` (simulation)
+- [x] `contactsim`: Solo-12, terrains, `step` / `rollout`, trot controller + `notebooks/solo_trot.ipynb` (Fig. 18-19)
+- [ ] `contactsim`: cube scenes on the same `step` / `rollout` + `tests/test_cube_at_rest.py`
+- [x] PGS CCP and PGS LCP (change of projection)
+- [x] ADMM + `tests/test_ccp.py` (vs cvxpy)
+- [ ] `metrics.py`: physical diagnostics
+- [x] Experiments E1-E4 (`experiments/`, one notebook each, `pixi run experiments`)
+- [x] Poster figures (`pixi run figures` → `poster/figures/*.svg`)
 - [ ] A1 poster (print on 2 December: 8 A4 sheets)
 
 ### Phase 2: report (3 to 18 December)
@@ -246,7 +302,7 @@ Validation order: **do not plug a solver into the simulation before it has passe
    - take-off: $g_N > 0$ ⇒ $\lambda = 0$;
    - stick: small tangential push ⇒ $c = 0$, $\lambda$ inside the cone;
    - slide: large push ⇒ $\lambda$ on the boundary, $\lambda_T$ opposite to $c_T$, $c_N = 0$ (NCP) or $c_N = \mu\|c_T\|$ (CCP).
-3. **CCP vs cvxpy**: on random problems ($G$ symmetric positive definite), the PGS-CCP and ADMM solutions match the SOCP solution computed by cvxpy.
+3. **CCP vs cvxpy**: on random problems ($G$ symmetric positive definite), the PGS-CCP and ADMM solutions match the SOCP solution computed by cvxpy; with a compliance, `ccp.newton` matches them.
 4. **Cube at rest**: zero velocities and constant energy over 1 s of simulation, for every solver.
 
 ---
@@ -263,10 +319,29 @@ Validation order: **do not plug a solver into the simulation before it has passe
 
 Default parameters: $\Delta t = 1$ ms, $\epsilon_{abs} = 10^{-6}$, `max_iter` = 10,000, μ = 0.5 (unless stated otherwise).
 
-Each `experiments/eX_*.py` script:
-1. defines its parameters at the top of the file;
-2. saves raw data and parameters to `results/eX_*.npz`;
-3. plots nothing: figures are produced by `experiments/make_figures.py`.
+Each `experiments/eX_*.py` module:
+1. defines its parameters (`PARAMS`) at the top of the file;
+2. has a `run(**overrides)` that returns the data, without writing or plotting;
+3. has a `main()` (`pixi run eX`) that saves data and parameters to `results/eX_*.npz`.
+
+`experiments/make_figures.py` has one `plot_*` function per figure; `pixi run figures` draws them from `results/` to
+`poster/figures/*.svg`, and the notebooks `notebooks/eX_*.ipynb` call `run()` and the same functions, so a notebook
+shows exactly the poster figure. Constants ($\Delta t$, $g_0$, $\epsilon$, `max_iter`), colors and labels of the
+solvers are in `experiments/common.py`.
+
+Each module also has an `animate()` that shows the experiment in Meshcat through Pinocchio (one lane per solver, with
+cubes, and for E3 the internal forces as red arrows; E4 simulates the stack over time with 100 iterations per step,
+`contactsim/stack.py`). The animation does not start by itself: "Open Controls" → "Animations" → "play" in the viewer.
+Helpers in `contactsim/visualization.py` (`boxes_viewer`, `look_at`, `set_animation`, ...).
+
+E1, E2 and E4 use point masses instead of the paper's cubes (one line on the poster). Findings that differ from the
+first expectations:
+
+- **E1**: with a velocity-level contact (active if $z \le 0$, no position term), the CCP *bounces* (as in the paper's
+  Fig. 10). The separation per contact step is exactly $\Delta t\,\mu\|c_T\|$, but the mean height scales like
+  $(\mu v)^2/g_0$ and does not depend on $\Delta t$.
+- **E2**: the LCP friction points to the pyramid vertex (45°), so the $y$ velocity vanishes first and the trajectory
+  bends towards the $x$ axis (18° instead of 30°), not towards 45°.
 
 ---
 
@@ -307,7 +382,7 @@ This README also serves as context when working with an assistant. Points to fol
 - **Follow the roadmap order** and tick the boxes as you go.
 - **No solver in the simulation without single-contact tests** (see [Testing strategy](#testing-strategy)).
 - **Stay faithful to the paper**: when in doubt about an algorithm, refer to Section III and Algorithms 1, 2, 3, 5 and 6 of the paper, and explicitly flag any deviation.
-- **Scope**: do not add unselected solvers (Lemke, Dantzig, Newton, staggered projections, interior-point methods) unless explicitly asked.
+- **Scope**: do not add Lemke, Dantzig or interior-point solvers unless explicitly asked.
 - **Tight schedule**: favour simple, tested, readable code over completeness.
 
 ---

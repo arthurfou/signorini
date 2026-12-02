@@ -5,7 +5,10 @@ import pytest
 from signorini.projections import (
     apply_per_contact,
     desaxce_correction,
+    project_box,
     project_cone,
+    project_cone_jacobian,
+    project_disk,
     project_dual_cone,
     project_pyramid,
     pyramid_directions,
@@ -148,3 +151,47 @@ def test_apply_per_contact():
         np.testing.assert_array_equal(out[3 * i : 3 * i + 3], project_cone(x[3 * i : 3 * i + 3], mu[i]))
     out = apply_per_contact(project_pyramid, x, mu, n_facets=8)
     np.testing.assert_array_equal(out[3:6], project_pyramid(x[3:6], mu[1], n_facets=8))
+
+
+# --- Tangent sets and cone projection Jacobian ----------------------------------
+
+
+def test_disk_and_box():
+    x = np.array([3.0, 4.0])
+    np.testing.assert_allclose(project_disk(x, 10.0), x)
+    np.testing.assert_allclose(project_disk(x, 1.0), [0.6, 0.8])
+    np.testing.assert_allclose(project_disk(x, 0.0), [0.0, 0.0])
+    np.testing.assert_allclose(project_box(x, 3.5), [3.0, 3.5])
+
+
+@pytest.mark.parametrize("mu", MUS)
+def test_cone_jacobian_matches_finite_differences(mu):
+    h = 1e-6
+    for x in random_points(50):
+        jac = project_cone_jacobian(x, mu)
+        fd = np.column_stack([
+            (project_cone(x + h * e, mu) - project_cone(x - h * e, mu)) / (2 * h)
+            for e in np.eye(3)
+        ])
+        np.testing.assert_allclose(jac, fd, atol=1e-5)
+        np.testing.assert_allclose(jac, jac.T, atol=1e-12)
+        assert np.all(np.linalg.eigvalsh(jac) >= -1e-12)  # projections are monotone
+
+
+@pytest.mark.parametrize("n_facets", [3, 4, 6, 8])
+def test_polygon_projection_matches_pyramid_slice(n_facets):
+    # the polygon is the slice of the pyramid at lam_N = radius / mu
+    from signorini.projections import project_polygon
+
+    rng = np.random.default_rng(1)
+    for x in rng.normal(size=(100, 2)) * 2.0:
+        p = project_polygon(x, 0.7, n_facets)
+        d = pyramid_directions(n_facets)
+        assert np.all(d @ p <= 0.7 + 1e-12)
+        np.testing.assert_allclose(project_polygon(p, 0.7, n_facets), p, atol=1e-12)
+        ref = cp.Variable(2)
+        cp.Problem(cp.Minimize(cp.sum_squares(ref - x)), [d @ ref <= 0.7]).solve()
+        np.testing.assert_allclose(p, ref.value, atol=1e-6)
+    if n_facets == 4:
+        x = np.array([3.0, -0.2])
+        np.testing.assert_allclose(project_polygon(x, 0.7, 4), project_box(x, 0.7))
